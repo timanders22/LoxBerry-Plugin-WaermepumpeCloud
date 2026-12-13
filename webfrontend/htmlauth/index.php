@@ -1149,7 +1149,7 @@ wp_lade_melden($wp_lade); ?>
      traegt die Adresse - jeder Reiter ist verlinkbar, die Zurueck-Taste tut
      das Erwartete, und faellt das Skript aus, bleibt die Seite bedienbar.
 
-     AUSGESCHRIEBEN, nicht als Schleife (NEU 0.9.20, CLAUDE.md Abschnitt 9).
+     AUSGESCHRIEBEN, nicht als Schleife (NEU 0.9.20, Hausregeln Abschnitt 9).
      Bis 0.9.19 entstand die Leiste in einer Schleife ueber die Positivliste;
      Werkzeuge/reiterlauf.py brach daran am 17.09.2026 mit "kein Reiter
      gefunden - nichts gemessen" ab, jeder Reiter blieb also ungeprueft. Die
