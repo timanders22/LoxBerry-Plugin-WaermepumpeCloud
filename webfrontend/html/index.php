@@ -21,6 +21,8 @@
  * MELCloud-Konto aussperren - und zwar ohne dass irgendwo etwas davon steht.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen();
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 ini_set('display_errors', '0');
 header('Cache-Control: no-store');
@@ -75,6 +77,7 @@ if ($wp_lib === '') {
     exit;
 }
 require_once $wp_lib;
+schaubild_band_http('aktion', array('stufe', 'ein', 'k1', 'k2'), array('status', 'werte'));
 
 function wp_ende($code, $text)
 {
@@ -111,14 +114,14 @@ if (!empty($_GET['selftest'])) {
     if ($soll === '') {
         wp_ende(403, 'SELFTEST;OK=0;ERR=KEIN_TOKEN_EINGERICHTET');
     }
-    if (!hash_equals($soll, $ist)) {
+    if (!schaubild_band_frei(hash_equals($soll, $ist))) {
         wp_ende(403, 'SELFTEST;OK=0;ERR=TOKEN');
     }
     wp_ende(200, 'SELFTEST;OK=1;TOKEN=OK');
 }
 
 /* ---------------- Token ---------------- */
-if ($soll === '' || !hash_equals($soll, $ist)) {
+if ($soll === '' || !schaubild_band_frei(hash_equals($soll, $ist))) {
     wp_ende(403, 'WP;OK=0;GRUND=TOKEN');
 }
 

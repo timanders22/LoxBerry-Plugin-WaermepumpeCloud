@@ -69,9 +69,9 @@ wp_wurzel_suchen() {
     return 1
 }
 BASE="${5:-}"
-if [ -z "$BASE" ] || [ ! -d "$BASE" ]; then
+if [ -z "$BASE" ] || [ ! -f "$BASE/config/system/general.json" ]; then
     if [ -n "${LBHOMEDIR:-}" ] && [ -d "$LBHOMEDIR/config/plugins" ] \
-       && [ -d "$LBHOMEDIR/data/plugins" ]; then
+       && [ -d "$LBHOMEDIR/data/plugins" ] && [ -f "$LBHOMEDIR/config/system/general.json" ]; then
         BASE="$LBHOMEDIR"
     else
         BASE=$(wp_wurzel_suchen) || BASE=""
@@ -111,7 +111,7 @@ DATADIR="${LBPDATA:-$BASE/data/plugins}/$PFOLDER"
 # muessen da sein, und beide Pfade muessen wirklich darunter liegen. Ein
 # Loeschskript, das sich im Pfad irrt, ist schlimmer als eines, das nicht
 # laeuft.
-if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ] || [ ! -d "$BASE/data/plugins" ]; then
+if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ] || [ ! -d "$BASE/data/plugins" ] || [ ! -f "$BASE/config/system/general.json" ]; then
     echo "<FAIL> Das sieht nicht nach einem LoxBerry aus (BASE='$BASE')."
     echo "<INFO> Es wurde NICHTS geloescht. Von Hand nachsehen in"
     echo "<INFO>   <home>/config/plugins/$PFOLDER  und  <home>/data/plugins/$PFOLDER"

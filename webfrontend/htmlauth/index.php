@@ -8,6 +8,9 @@
  * anfragt, waere bei Daikin nach ein paar Klicks am Tagesbudget.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1,
+    'tts_ziel_sprache' => 1, 'tts_ziel_wo' => 1));
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 require_once __DIR__ . '/wp_lib.php';
 require_once __DIR__ . '/wp_test.php';
@@ -50,8 +53,8 @@ if ($wp_home !== '' && file_exists($wp_home . '/libs/phplib/loxberry_system.php'
  * und in den sechs Flaechen-ids. Wer einen Reiter ergaenzt und eine davon
  * vergisst, bekommt keinen Fehler, sondern eine Seite, die nach jedem
  * Absenden auf Einstellungen zurueckspringt. */
-$wp_reiter_ids = array('settings', 'sgready', 'mqtt', 'loxone', 'test', 'log');
-$wp_muster = '/^tab-(' . implode('|', $wp_reiter_ids) . ')$/';
+$wp_reiter_ids = array('settings', 'schaubild', 'sgready', 'mqtt', 'loxone', 'test', 'log');
+$wp_muster = '/^tab-(' . implode('|', $wp_reiter_ids) . ')\z/';
 $wp_tab = preg_match($wp_muster, (string) (isset($_POST['activetab']) ? $_POST['activetab'] : ''))
     ? (string) $_POST['activetab'] : 'tab-settings';
 /* is_array() vor der Umwandlung, nicht nur (string).
@@ -80,7 +83,10 @@ $wp_testausgabe_flash = '';
  * auch lesen, wenn diese Datei in einer Funktion eingebunden wird. */
 $GLOBALS['wp_eingaben'] = array();
 $GLOBALS['wp_falsch'] = array();
+$wp_sb = require __DIR__ . '/schaubild_linie.php';
+$wp_sb_felder = wp_fmt() . '<input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
 if (!$wp_post) {
+    schaubild_abruf($wp_sb, $wp_sb_felder);
     /* Das Ergebnis des vorigen POST (siehe wp_einmalmeldung_lesen). */
     $wp_flash = wp_einmalmeldung_lesen();
     foreach (array('meldungen' => 'wp_meldungen', 'fehler' => 'wp_fehler') as $wp_fk => $wp_fv) {
@@ -168,6 +174,13 @@ function wp_nichts_gespeichert(&$fehler, $ab, $felder, $haken, $falsch)
     foreach ($haken as $f) { $e[$f] = !empty($_POST[$f]) ? '1' : '0'; }
     $GLOBALS['wp_eingaben'] = $e;
     $GLOBALS['wp_falsch'] = array_values(array_unique($falsch));
+}
+
+/* ================= Schaubild (schaubild.php, schaubild_linie.php) ================= */
+if ($wp_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($wp_sb_ok, $wp_sb_satz) = schaubild_absenden($wp_sb, $_POST);
+    if ($wp_sb_ok) { $wp_meldungen[] = wp_e($wp_sb_satz); } else { $wp_fehler[] = wp_e($wp_sb_satz); }
+    $wp_tab = 'tab-schaubild';
 }
 
 $wp_cfg = wp_config();
@@ -953,7 +966,7 @@ if ($wp_post && sicherung_lade_eingang($_POST) !== '') {
         $wp_fehler[] = wp_e(sicherung_t('K_LADE_HAKEN_FEHLT', $wp_lb));
     } else {
         $wp_ld = wp_lade_roh();
-        $wp_lv = wp_config(false);
+        $wp_lv = wp_lade_verwendet();
         $wp_un = array();
         if ($wp_ld !== null) {
             list($wp_lneu, $wp_un) = sicherung_lade_uebernehmen_stand($wp_ld, $wp_lv, sicherung_lade_beanstandungen($wp_lb, $wp_ld, $wp_lv));
@@ -1045,6 +1058,14 @@ if (class_exists('LBWeb', false)) {
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 /* LoxBerry bringt jQuery Mobile mit. Das formatiert JEDES <button> mit eigenem
    Hintergrund UND eigenen Hover-Regeln. Ohne !important steht weisse Schrift
    auf hellgrauem Grund - und beim Ueberfahren weiss auf weiss. Die
@@ -1158,6 +1179,8 @@ wp_lade_melden($wp_lade); ?>
 <div class="sm-tabs">
 	<a class="sm-tab<?= $wp_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings"
 	   href="index.php?form=settings"><?= wp_e(wp_t('REITER.EINSTELLUNGEN')) ?></a>
+	<a class="sm-tab<?= $wp_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" data-ziel="tab-schaubild"
+	   href="index.php?form=schaubild"><?= wp_e(wp_t('SCHAUBILD.REITER')) ?></a>
 	<a class="sm-tab<?= $wp_tab === 'tab-sgready' ? ' sm-active' : '' ?>" data-ziel="tab-sgready"
 	   href="index.php?form=sgready"><?= wp_e(wp_t('REITER.SGREADY')) ?></a>
 	<a class="sm-tab<?= $wp_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" data-ziel="tab-mqtt"
@@ -1561,6 +1584,11 @@ wp_lade_melden($wp_lade); ?>
 </div>
 
 <!-- ================= Reiter: SG Ready ================= -->
+<div class="sm-seite<?= $wp_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" id="tab-schaubild">
+<h2><?= wp_e(wp_t('SCHAUBILD.REITER')) ?></h2>
+<?= schaubild_reiter_html($wp_sb, $wp_sb_felder) ?>
+</div>
+
 <div class="sm-seite<?= $wp_tab === 'tab-sgready' ? ' sm-active' : '' ?>" id="tab-sgready">
 <h2><?= wp_e(wp_t('SG.H_TITEL')) ?></h2>
 <div class="sm-step"><?= wp_t('SG.ERKLAERUNG') ?></div>
@@ -2367,6 +2395,8 @@ if ($wp_tab !== 'tab-test') { ?>
 </form>
 <?php } else {
 $wp_pr = wp_pruefungen();
+list($wp_sb_ok, $wp_sb_satz) = schaubild_pruefzeile($wp_sb);
+$wp_pr[] = array($wp_sb_ok ? 1 : 0, wp_e(wp_t('SCHAUBILD.PRUEFUNG')), wp_e($wp_sb_satz));
 $wp_schlecht = 0;
 $wp_offen    = 0;
 foreach ($wp_pr as $wp_z) {
@@ -2497,6 +2527,7 @@ if (wp_ww_moeglich($wp_cfg['hersteller'])) { ?>
   if (wp_mit_zielen()) { echo ansage_testknoepfe_html(wp_tts($wp_cfg), wp_ansage_k(), array('klasse' => 'sm-btn sm-b-aktion')); } ?>
 </form>
 </div>
+<?= wp_ansage_lage_html($wp_cfg) ?>
 
 <?php if ($wp_testausgabe !== '') { ?>
 <div class="sm-hinweis"><?= $wp_testausgabe ?></div>
@@ -2578,5 +2609,6 @@ function wpAdresseKopieren(k) {
 	return false;
 }
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if (class_exists('LBWeb', false)) { LBWeb::lbfooter(); }

@@ -62,6 +62,16 @@ Adresse und Vorlage müssen im Heimnetz liegen; die Sprechtoken stehen in keiner
 Prüfzeile im Reiter Test; dort zeigt die Prüfadresse das Aktionstoken nur noch maskiert (Knopf „Adresse
 kopieren“).
 
+## Neu in 0.9.56
+
+- Zufallswerte für die Anmeldung kommen ausschließlich aus `random_bytes()`.
+- **Berichtigt – ungültige Angaben zur Sprachausgabe:** Steht in der Konfigurationsdatei ein ungültiger Wert (etwa der Port 0 nach einer Bearbeitung von Hand), gilt die Ansage als ausgeschaltet. Bisher arbeitete das Plugin mit dem ungültigen Wert weiter. Der gelbe Kasten über den Reitern nennt das Feld und den Stand, der wirklich gilt.
+- Das Entfernungsskript erkennt das LoxBerry-Verzeichnis nur noch an, wenn darin `config/system/general.json` liegt.
+- **Neuer Reiter „Schaubild“:** Er zeigt Vorlauf, Warmwasserspeicher und Raum mit ihren Sollwerten, bei Daikin Onecta auch die noch freien Abrufe, dazu eine Zeitleiste der SG-Ready-Zustände und die Temperaturen bei jedem Wechsel. SG-Ready-Zustand und Warmwasser-Zwangsladung lassen sich dort erst schalten, wenn „Regler im Schaubild dürfen schalten“ angehakt ist (ab Werk aus); der Probelauf zeigt vorher, was gesendet würde, und darunter stehen die letzten 20 Befehle.
+- Beschriftungen sind mit ihrem Eingabefeld verbunden: Ein Klick auf den Text setzt den Cursor in das Feld, und ein Vorleseprogramm nennt es.
+- Kommt ein Eingabewert als Liste statt als Text, antwortet das Plugin mit „400“ und einer Erklärung statt mit einer PHP-Meldung.
+- Reiter *Test*: Ist ein Eintrag der Sprachausgabe ungültig, nennt die Prüfzeile ihn samt Grund. Bisher stand dort nur, dass die Ansage aus ist.
+
 ## Neu in 0.9.55
 
 - Gemeinsames Sprachmodul 1.5.1 (Beitrag von Liver64, AWM-Abfuhr PR #4): Ist das Plugin Sonos4Lox auf demselben LoxBerry installiert und sind dort Zonen eingerichtet, wird die Sonos-Zone (Sprachausgabe und weitere Ausgabeziele) aus einer Liste gewählt statt von Hand eingetippt. Ohne Sonos4Lox bleibt das Eingabefeld. Ein gespeicherter Zonenname, den Sonos4Lox nicht mehr kennt, bleibt erhalten und wählbar.
@@ -1245,7 +1255,7 @@ Deinstallieren werden Datei und Zweitschrift überschrieben und gelöscht.
 
 ```
 bin/wp_abruf.php                   Abrufdienst (aus cron.01min)
-webfrontend/htmlauth/index.php     Bedienoberflaeche, sechs Reiter
+webfrontend/htmlauth/index.php     Bedienoberflaeche, sieben Reiter
 webfrontend/htmlauth/wp_lib.php    Konfiguration, fuenf Hersteller-Adapter,
                                    SG-Ready-Uebersetzer, Vorlagen
 webfrontend/htmlauth/wp_test.php   Selbstpruefung und Test-Aktionen

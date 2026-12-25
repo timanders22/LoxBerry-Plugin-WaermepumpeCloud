@@ -106,6 +106,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
  * 18.11.2026 "Ja, umbauen"; Regeln/05). Einstellungen sichern und zurueckspielen laufen darueber, die Beschreibung
  * dieser Linie steht in wp_sicherung_beschreibung(). Liegt neben dieser Datei und schuetzt sich gegen doppeltes Laden. */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.9.53, Regeln/07)
 require_once __DIR__ . '/uhrabgleich.php';   // gemeinsames Uhrmodul (Frage 95), Abschrift von Werkzeuge/gemeinsam/uhrabgleich.php
 define('WP_STUFEN', 4);          // SG Ready kennt genau vier Zustaende
@@ -646,6 +647,7 @@ function wp_vorgaben()
         'ansage_ausfall'   => 1,
         'ansage_stoerung'  => 1,   // WP-Ansage-1: nur myVAILLANT (Diagnosecodes)
         'meldung'          => meld_vorgaben(wp_meld_anlaesse(), wp_meld_haken_vorgabe()),   // 0.9.53: Meldungen an SignalBot, ab Werk aus
+        'schaubild'        => schaubild_vorgaben(),
         'tts'          => ansage_werk_block(),
         /* 0.9.48 (Frage 18 der Nacht 18.11.2026, Entscheidung des Hausherrn 18.11.2026): die beiden Schluessel, die
          * die gemeinsame Sprachausgabe in waermepumpe.json schreibt, stehen hier wie bei Spotpreis-Octopus und
@@ -1258,12 +1260,20 @@ function wp_lade_roh()
     return is_array($d) ? $d : null;
 }
 
+/** Der verwendete Stand mit dem Sprachblock, wie er im Betrieb gilt (ein ungueltiger als 'aus'). */
+function wp_lade_verwendet($cfg = null)
+{
+    if (!is_array($cfg)) { $cfg = wp_config(false); }
+    if (is_array($cfg) && array_key_exists('tts', $cfg)) { $cfg['tts'] = wp_tts($cfg); }
+    return $cfg;
+}
+
 /** Die Lade-Beanstandungen: rohe Dateiwerte gegen den verwendeten Stand ($cfg, sonst wp_config(false)). */
 function wp_lade_beanstandungen($cfg = null)
 {
     $d = wp_lade_roh();
     if ($d === null) { return array(); }
-    return sicherung_lade_beanstandungen(wp_sicherung_beschreibung(), $d, is_array($cfg) ? $cfg : wp_config(false));
+    return sicherung_lade_beanstandungen(wp_sicherung_beschreibung(), $d, wp_lade_verwendet($cfg));
 }
 
 /** Vor dem Schreiben: jedes beanstandete Feld, das $cfg nicht geaendert hat, bekommt seinen Dateiwert zurueck. */
@@ -1271,7 +1281,7 @@ function wp_lade_behalten(array $cfg)
 {
     $d = wp_lade_roh();
     if ($d === null) { return $cfg; }
-    $v = wp_config(false);
+    $v = wp_lade_verwendet();
     list($cfg, ) = sicherung_lade_behalten($cfg, $d, $v, sicherung_lade_beanstandungen(wp_sicherung_beschreibung(), $d, $v));
     return $cfg;
 }
@@ -1297,7 +1307,7 @@ function wp_lade_melden(array $beanst)
 function wp_token($laenge = 32)
 {
     $z = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    $roh = function_exists('random_bytes') ? random_bytes($laenge) : openssl_random_pseudo_bytes($laenge);
+    $roh = random_bytes($laenge);
     $out = '';
     for ($i = 0; $i < $laenge; $i++) { $out .= $z[ord($roh[$i]) % strlen($z)]; }
     return $out;
@@ -2624,7 +2634,7 @@ function wp_va_realm($marke, $land)
 function wp_va_pkce()
 {
     $zeichen = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    $roh = function_exists('random_bytes') ? random_bytes(128) : openssl_random_pseudo_bytes(128);
+    $roh = random_bytes(128);
     $verifier = '';
     for ($i = 0; $i < 128; $i++) {
         $verifier .= $zeichen[ord($roh[$i]) % strlen($zeichen)];
@@ -2913,7 +2923,7 @@ function wp_va_browser_starten()
     $info = wp_hersteller_info('vaillant');
     $realm = wp_va_realm($cfg['marke'], $cfg['land']);
     list($verifier, $challenge) = wp_va_pkce();
-    $state = bin2hex(function_exists('random_bytes') ? random_bytes(12) : openssl_random_pseudo_bytes(12));
+    $state = bin2hex(random_bytes(12));
     $adresse = $info['auth_basis'] . '/' . rawurlencode($realm) . '/protocol/openid-connect/auth?'
         . http_build_query(array(
             'response_type'         => 'code',
@@ -6014,8 +6024,8 @@ function wp_va_diagnose($cfg)
 function wp_tts($cfg = null)
 {
     $cfg = $cfg === null ? wp_config() : $cfg;
-    list($t) = ansage_vervollstaendigen(isset($cfg['tts']) && is_array($cfg['tts']) ? $cfg['tts'] : array(), 'aus');
-    return $t;
+    list($t) = ansage_unbekannte_verwerfen(isset($cfg['tts']) && is_array($cfg['tts']) ? $cfg['tts'] : array());
+    return ansage_block_oder_aus($t, wp_ansage_modi());
 }
 
 /** Ist eine Ausgabeart gewaehlt? */
@@ -6808,6 +6818,7 @@ function wp_sicherung_beschreibung()
         $schluessel[$k]['fehlt'] = 'behalten';
     }
     $schluessel['meldung'] = meld_sicherung_knoten(wp_meld_anlaesse(), wp_meld_k());     // 0.9.53
+    $schluessel['schaubild'] = schaubild_sicherung_knoten(array('t' => 'wp_t'));
     $geheim_knoten = array();
     foreach (wp_geheim_schluessel() as $f) { $geheim_knoten[$f] = array('fehlt' => 'behalten'); }
     $schluessel['geheim'] = sicherung_block(wp_geheim_schluessel(), $geheim_knoten);
@@ -7322,7 +7333,7 @@ function wp_befehl_ausfuehren($aktion, array $par, $quelle = 'http')
 {
     /* NUR LESEN wie der Endpunkt (wp_config(false)): kein Token anlegen, nichts heilen. */
     $cfg = wp_config(false);
-    $weg = ($quelle === 'mqtt') ? 'ueber MQTT' : 'ueber den Endpunkt';
+    $weg = ($quelle === 'mqtt') ? 'ueber MQTT' : ($quelle === 'web' ? 'im Schaubild' : 'ueber den Endpunkt');
     if ($aktion === 'ww_boost') {
         /* Bewusst NICHT an sg_ein gebunden (wie bis 0.9.34): wer SG Ready abgeschaltet hat, kann den
          * Speicher trotzdem laden wollen. */
@@ -7381,8 +7392,8 @@ function wp_befehl_ausfuehren($aktion, array $par, $quelle = 'http')
         if (!$ok) {
             return array(502, 'WP;OK=0;STUFE=' . $stufe . ';GRUND=' . $grund);
         }
-        if ($quelle === 'mqtt') {
-            /* Nur der MQTT-Weg schreibt diese Zeile; die Antwort des Endpunkts und sein Protokoll bleiben wie
+        if ($quelle !== 'http') {
+            /* Nur der MQTT-Weg und das Schaubild schreiben diese Zeile; die Antwort des Endpunkts und sein Protokoll bleiben wie
              * bis 0.9.34 (Wirkungstest). */
             wp_log('SG Ready ' . $stufe . ' ' . $weg . ' angefordert' . ($grund === 'UNVERAENDERT' ? ' (galt schon).' : '.'));
         }
