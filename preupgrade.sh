@@ -41,6 +41,8 @@
 # [upgrade_daten] upgrade_daten.sh (neben diesem Skript) den ganzen Datenordner.
 UPGD_ORDNER="$3"; UPGD_WURZEL="$5"
 [ -f "$(dirname "$0")/upgrade_daten.sh" ] || { echo "<FAIL> Der Baustein upgrade_daten.sh fehlt neben $(basename "$0") - das Paket ist unvollstaendig, nichts angefasst."; exit 2; }
+# [upgrade_daten] Einstellungen und Dienstmerker festhalten; nach einem abgebrochenen Update zuerst dessen Stand herstellen.
+. "$(dirname "$0")/upgrade_daten.sh" && upgrade_daten_anfang "$UPGD_ORDNER" "$UPGD_WURZEL" "$(dirname "$0")"
 
 ARGV1=$1
 ARGV3=$3

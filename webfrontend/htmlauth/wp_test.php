@@ -240,6 +240,9 @@ function wp_pruefungen()
         } else {
             $z[] = wp_pruefzeile(0, wp_t('TEST.F_GERAET'), wp_t('TEST.A_GERAET_EMS_LEER'));
         }
+    } elseif ($cfg['hersteller'] === 'vaillant') {
+        $z[] = $cfg['system'] === '' ? wp_pruefzeile(0, wp_t('TEST.F_GERAET'), wp_t('TEST.A_SYSTEM_KEINS'))
+            : wp_pruefzeile(1, wp_t('TEST.F_GERAET'), sprintf(wp_t('TEST.A_SYSTEM_OK'), wp_e($cfg['system'])));
     } elseif ($cfg['geraet'] === '') {
         $z[] = wp_pruefzeile(0, wp_t('TEST.F_GERAET'), wp_t('TEST.A_GERAET_KEINS'));
     } elseif ($cfg['hersteller'] === 'melcloud' && $cfg['gebaeude'] === '') {

@@ -109,6 +109,7 @@ require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.9.53, Regeln/07)
 require_once __DIR__ . '/uhrabgleich.php';   // gemeinsames Uhrmodul (Frage 95), Abschrift von Werkzeuge/gemeinsam/uhrabgleich.php
+require_once __DIR__ . '/gesund.php';
 define('WP_STUFEN', 4);          // SG Ready kennt genau vier Zustaende
 define('WP_SPERRE_MAX', 120);    // Minuten, danach faellt die Sperre von selbst
 define('WP_ZUORDNUNG_MAX', 4000);
@@ -308,17 +309,25 @@ function wp_paths()
     return $p;
 }
 
+/** true: in diesem Aufruf wird nichts angelegt, verschoben oder geheilt (Healthcheck). */
+function wp_nur_lesen($setzen = null)
+{
+    static $an = false;
+    if ($setzen !== null) { $an = (bool) $setzen; }
+    return $an;
+}
+
 function wp_tmpdir()
 {
     $d = wp_paths()['tmpdir'];
-    if (!is_dir($d)) { @mkdir($d, 0700, true); }
+    if (!is_dir($d) && !wp_nur_lesen()) { @mkdir($d, 0700, true); }
     return $d;
 }
 
 function wp_datadir()
 {
     $p = wp_paths();
-    if (!is_dir($p['datadir'])) { @mkdir($p['datadir'], 0755, true); }
+    if (!is_dir($p['datadir']) && !wp_nur_lesen()) { @mkdir($p['datadir'], 0755, true); }
     return $p['datadir'];
 }
 
@@ -758,7 +767,8 @@ function wp_einmalmeldung_lesen()
 function wp_config($token_anlegen = true)
 {
     $p = wp_paths();
-    $roh = is_file($p['config']) ? trim((string) @file_get_contents($p['config'])) : '';
+    $roh = is_file($p['config']) ? trim((string) @file_get_contents($p['config']), " \t\r\n") : '';
+    $leer = in_array($roh, array('', '{}', '[]'), true);
 
     /* DREI LAGEN, NICHT ZWEI - und das ist der Kern dieser Fassung.
      *
@@ -782,14 +792,14 @@ function wp_config($token_anlegen = true)
      * die letzte heile Sicherung dazu. Fehlerklasse EVCC/Govee/Matter2Lox.
      *
      * Die drei Lagen werden jetzt getrennt:
-     *   Datei fehlt oder ist leer/{}  ->  Neuinstallation oder Update, heilen
+     *   Datei fehlt oder leer/{}/[]   ->  Neuinstallation oder Update, heilen
      *   Datei ist beschaedigt         ->  FEHLER: einmal beiseitelegen,
      *                                     einmal melden, dann heilen
      *   Datei ist lesbar              ->  nichts anfassen
      */
     $cfg    = null;
     $kaputt = false;
-    if ($roh !== '' && $roh !== '{}') {
+    if (!$leer) {
         $cfg = json_decode($roh, true);
         if (!is_array($cfg)) {
             $cfg    = null;
@@ -821,8 +831,6 @@ function wp_config($token_anlegen = true)
             if (!is_file($p['config'] . '.kaputt')) {
                 @rename($p['config'], $p['config'] . '.kaputt');
             }
-            wp_log('Die Konfiguration war unlesbar (kein gueltiges JSON) und liegt jetzt '
-                 . 'als waermepumpe.json.kaputt daneben.', 'cfg_kaputt');
         }
         if (isset($p['sicherung']) && is_file($p['sicherung'])) {
             /* Die Zweitschrift wird GELESEN, nicht blind kopiert: eine
@@ -833,19 +841,24 @@ function wp_config($token_anlegen = true)
                 /* Unteilbar und mit 0600 schreiben, nicht copy(): eine Kopie
                  * entsteht mit den Rechten der umask (auf dem LoxBerry 0644),
                  * und die Konfiguration traegt das Aktionstoken. */
-                if (wp_json_schreiben($p['config'], $z)) {
+                if (wp_datei_schreiben($p['config'], (string) @file_get_contents($p['sicherung']))) {
                     $cfg = $z;
                     wp_lage('config', $kaputt ? 'kaputt_geheilt' : 'geheilt');
-                    wp_log('Die Konfiguration wurde aus der Zweitschrift wiederhergestellt.',
+                    wp_log('Die Konfiguration wurde aus der Zweitschrift wiederhergestellt'
+                         . ($kaputt ? ', die unlesbare Datei liegt als waermepumpe.json.kaputt daneben.' : '.'),
                            'cfg_geheilt');
                 }
             }
+        }
+        if ($kaputt && $cfg === null) {
+            wp_log('Die Konfiguration war unlesbar (kein gueltiges JSON) und liegt jetzt '
+                 . 'als waermepumpe.json.kaputt daneben.', 'cfg_kaputt');
         }
     }
 
     if (!is_array($cfg)) {
         $cfg = array();
-        wp_lage('config', $roh === '' || $roh === '{}' ? 'leer' : 'kaputt_ohne_zweitschrift');
+        wp_lage('config', $leer ? 'leer' : 'kaputt_ohne_zweitschrift');
     } else {
         wp_lage('config', 'ok');
     }
@@ -989,6 +1002,12 @@ function wp_json_schreiben($pfad, $daten)
              . 'Datei bleibt unveraendert stehen.');
         return false;
     }
+    return wp_datei_schreiben($pfad, $js);
+}
+
+/** Den Wortlaut unteilbar mit 0600 ablegen. */
+function wp_datei_schreiben($pfad, $js)
+{
     /* Die Nebendatei traegt die Prozessnummer.
      *
      * An diesem Plugin schreiben nachweislich DREI Prozesse dieselben Dateien:
@@ -1127,14 +1146,7 @@ function wp_json_leere_objekte($a, $o)
 function wp_config_vervollstaendigen()
 {
     $p = wp_paths();
-    if ($p['home'] === '') { return array(); }
-    $marke = $p['home'] . '/data/plugins/' . $p['plugin'] . '.upgrade_laeuft';
-    clearstatcache(true, $marke);
-    if (file_exists($marke)) {
-        $t = trim((string) @file_get_contents($marke));
-        $alt = preg_match('/^[0-9]{1,12}\z/', $t) === 1 && (int) $t <= time() && time() - (int) $t >= 3600;
-        if (!$alt) { return array(); }
-    }
+    if ($p['home'] === '' || wp_upgrade_laeuft()) { return array(); }
     clearstatcache(true, $p['config']);
     if (!is_file($p['config']) || !is_readable($p['config'])) { return array(); }
     $roh = @file_get_contents($p['config']);
@@ -1160,6 +1172,53 @@ function wp_config_vervollstaendigen()
     return $fehlend;
 }
 
+/** Laeuft eine Aktualisierung? Nur eine nachweislich mehr als eine Stunde alte Marke gilt nicht. */
+function wp_upgrade_laeuft()
+{
+    $p = wp_paths();
+    $marke = $p['home'] . '/data/plugins/' . $p['plugin'] . '.upgrade_laeuft';
+    clearstatcache(true, $marke);
+    if (!file_exists($marke)) { return false; }
+    $t = trim((string) @file_get_contents($marke));
+    return !(preg_match('/^[0-9]{1,12}\z/', $t) === 1 && (int) $t <= time() && time() - (int) $t >= 3600);
+}
+
+/** Eine Datei mit Zugangsdaten: array(Feld oder null, true = fehlt oder leer). */
+function wp_geheim_datei($datei)
+{
+    $roh = is_file($datei) ? trim((string) @file_get_contents($datei), " \t\r\n") : '';
+    if (in_array($roh, array('', '{}', '[]'), true)) { return array(null, true); }
+    $d = json_decode($roh, true);
+    return array(is_array($d) && $d ? $d : null, false);
+}
+
+/** Fehlende, leere oder unlesbare Zugangsdaten aus der Zweitschrift zurueckholen (Oberflaeche und Minutentakt). */
+function wp_geheim_heilen()
+{
+    $p = wp_paths();
+    if (wp_nur_lesen() || wp_upgrade_laeuft()) { return; }
+    clearstatcache(true, $p['geheim']);
+    list($g, $leer) = wp_geheim_datei($p['geheim']);
+    if ($g !== null || (is_file($p['geheim']) && !is_readable($p['geheim']))) { return; }
+    $weg = !$leer && @rename($p['geheim'], $p['geheim'] . '.kaputt');
+    if ($weg) { @chmod($p['geheim'] . '.kaputt', 0600); }
+    list($z) = wp_geheim_datei($p['sicherung_geheim']);
+    if ($z !== null) {
+        if (!is_dir($p['configdir'])) { @mkdir($p['configdir'], 0775, true); }
+        if (wp_datei_schreiben($p['geheim'], (string) @file_get_contents($p['sicherung_geheim']))) {
+            wp_lage('geheim', $leer ? 'geheilt' : 'kaputt_geheilt');
+            wp_log('Die Zugangsdaten wurden aus der Zweitschrift wiederhergestellt'
+                 . ($weg ? ', die unlesbare Datei liegt als geheim.json.kaputt daneben.' : '.'), 'geheim_geheilt');
+        }
+        return;
+    }
+    wp_lage('geheim', $leer ? 'leer' : 'kaputt_ohne_zweitschrift');
+    if ($weg) {
+        wp_log('geheim.json war unlesbar (kein gueltiges JSON) und liegt jetzt als '
+             . 'geheim.json.kaputt daneben.', 'geheim_kaputt');
+    }
+}
+
 /**
  * Zugangsdaten - EIGENE Datei mit 0600.
  *
@@ -1167,46 +1226,21 @@ function wp_config_vervollstaendigen()
  * Konfiguration an, und ein vergessenes echo eines Konfigurationsfeldes waere
  * dann sofort ein ausgeplaudertes Passwort. Was hier drin steht, verlaesst
  * diese Datei nur maskiert.
+ *
+ * Schreibt nichts; ohne brauchbare Datei gelten die Werte der Zweitschrift.
  */
 function wp_geheim()
 {
     $p = wp_paths();
-    $roh = is_file($p['geheim']) ? trim((string) @file_get_contents($p['geheim'])) : '';
-    /* Dieselben drei Lagen wie bei der Konfiguration (NEU 0.9.20).
-     *
-     * Bis 0.9.19 wurde eine unlesbare geheim.json stumm zu lauter leeren
-     * Feldern. Der naechste Schreibvorgang - eine Token-Erneuerung genuegt -
-     * haette sie dann mit leeren Werten ueberschrieben, und die Zugangsdaten
-     * waeren fort gewesen, ohne Protokollzeile. */
-    $g = null;
-    if ($roh !== '' && $roh !== '{}') {
-        $g = json_decode($roh, true);
-        if (!is_array($g)) {
-            $g = null;
-            if (!is_file($p['geheim'] . '.kaputt')) {
-                @rename($p['geheim'], $p['geheim'] . '.kaputt');
-            }
-            wp_log('geheim.json war unlesbar (kein gueltiges JSON) und liegt jetzt als '
-                 . 'geheim.json.kaputt daneben.', 'geheim_kaputt');
-        } else {
-            wp_lage('geheim', 'ok');
-        }
+    list($g, $leer) = wp_geheim_datei($p['geheim']);
+    if ($g !== null) {
+        wp_lage('geheim', 'ok');
+    } else {
+        list($g) = wp_geheim_datei($p['sicherung_geheim']);
     }
-    if ($g === null && is_file($p['sicherung_geheim'])) {
-        $z = json_decode(trim((string) @file_get_contents($p['sicherung_geheim'])), true);
-        if (is_array($z) && $z) {
-            if (!is_dir($p['configdir'])) { @mkdir($p['configdir'], 0775, true); }
-            if (wp_json_schreiben($p['geheim'], $z)) {
-                wp_lage('geheim', $roh !== '' && $roh !== '{}' ? 'kaputt_geheilt' : 'geheilt');
-                wp_log('Die Zugangsdaten wurden aus der Zweitschrift wiederhergestellt.',
-                       'geheim_geheilt');
-            }
-            $g = $z;
-        }
-    }
-    if (!is_array($g)) {
+    if ($g === null) {
         $g = array();
-        wp_lage('geheim', $roh === '' || $roh === '{}' ? 'leer' : 'kaputt_ohne_zweitschrift');
+        wp_lage('geheim', $leer ? 'leer' : 'kaputt_ohne_zweitschrift');
     }
     return array_merge(array(
         'client_id'     => '',
@@ -1228,8 +1262,8 @@ function wp_geheim_write($g)
     /* Die Zweitschrift folgt IMMER - auch wenn Zugangsdaten bewusst geloescht
      * wurden. Sonst laege ein geloeschtes Passwort neben dem Ordner weiter,
      * und die Selbstheilung brachte es nach dem naechsten Update zurueck.
-     * Geheilt wird aus ihr nur, wenn geheim.json fehlt, leer oder {} ist
-     * (siehe wp_geheim()) - ein bewusst geleertes Feld ist keines davon. */
+     * Geheilt wird aus ihr nur, wenn geheim.json fehlt, leer oder unlesbar ist
+     * (siehe wp_geheim_heilen()) - ein bewusst geleertes Feld ist keines davon. */
     if (wp_lage('geheim') !== 'kaputt_ohne_zweitschrift') {
         wp_json_schreiben($p['sicherung_geheim'], $g);
     }
@@ -2853,10 +2887,10 @@ function wp_va_merkmale_ablegen($antwort)
 function wp_va_erneuerung_datei()
 {
     $p = wp_paths();
-    if (!is_dir($p['bestand'])) { @mkdir($p['bestand'], 0755, true); }
+    if (!wp_nur_lesen() && !is_dir($p['bestand'])) { @mkdir($p['bestand'], 0755, true); }
     $neu = $p['bestand'] . '/va_erneuerung.json';
     $alt = $p['datadir'] . '/va_erneuerung.json';
-    if (!is_file($neu) && is_file($alt)) {
+    if (!wp_nur_lesen() && !is_file($neu) && is_file($alt)) {
         if (@rename($alt, $neu)) {
             wp_log('va_erneuerung.json neben den Datenordner gezogen (' . $p['bestand'] . ').',
                    'va_erneuerung_umzug');
@@ -4350,7 +4384,7 @@ function wp_mqtt_zustand()
     if (!isset($d['Mqtt']) || !is_array($d['Mqtt'])) { return $aus; }
     $aus['gefunden'] = true;
     $aus['udpport'] = isset($d['Mqtt']['Udpinport']) ? (int) $d['Mqtt']['Udpinport'] : 0;
-    $aus['autostart'] = !empty($d['Mqtt']['Gatewayautostart']); // NICHT 'Autostart' - den Schluessel gibt es nicht (Fehlerklasse ACTiKamera 1.9.2)
+    $aus['autostart'] = gesund_autostart(isset($d['Mqtt']['Gatewayautostart']) ? $d['Mqtt']['Gatewayautostart'] : null); // NICHT 'Autostart' - den Schluessel gibt es nicht (Fehlerklasse ACTiKamera 1.9.2)
     /* Broker und Anmeldung - NUR fuer die Rueckfrage, ob ein Altwert noch
      * zurueckbehalten steht (wp_mqtt_behalten_fragen()). Gesendet wird
      * weiterhin ueber den UDP-Eingang des Gateways. Das Kennwort steht nie in
@@ -7161,74 +7195,16 @@ function wp_mqtt_hakenliste()
 
 /* ---------------- Gateway V2: Selbsttest der Haken (Nachtwelle N6, 0.9.37) ---------------- */
 
-/**
- * Die Abos des MQTT-Gateways V2 aus config/system/subscriptions.json (Subscriptions[].Id je Thema, Noncached):
- * array(Thema => Noncached ja/nein), null = nicht lesbar. Form wie MGiSmart 1.1.28 mg_v2_abos() und Govee 0.9.30
- * gv_mqtt_v2_haken_lage(); die Datei liest wp_v2_haken_lage().
- */
+/** Die angehakten Themen des MQTT-Gateways V2 (gesund.php): Thema => Noncached, null = nicht lesbar. */
 function wp_v2_abos($daten)
 {
-    if (!is_array($daten)) {
-        return null;
-    }
-    $liste = array();
-    foreach (array('Subscriptions', 'subscriptions') as $s) {
-        if (isset($daten[$s]) && is_array($daten[$s])) {
-            $liste = $daten[$s];
-            break;
-        }
-    }
-    $abo = array();
-    foreach ($liste as $e) {
-        if (!is_array($e)) {
-            continue;
-        }
-        $id = '';
-        foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-            if (isset($e[$k]) && is_string($e[$k])) {
-                $id = $e[$k];
-                break;
-            }
-        }
-        if ($id === '') {
-            continue;
-        }
-        $nc = false;
-        foreach (array('Noncached', 'noncached') as $k) {
-            if (isset($e[$k])) {
-                $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-            }
-        }
-        $abo[$id] = $nc;
-    }
-    return $abo;
+    return gesund_abos($daten);
 }
 
-/**
- * Soll gegen Ist, rein (liest nichts): array(1|0, fehlt[], noncached_fehlt[], noncached_zu_viel[], angehakt, soll).
- * Soll je Zeile array('thema' => volles Thema, 'name' => Gateway-Name, 'noncached' => bool). Noncached wird in
- * beide Richtungen verglichen: fehlt es, reicht das Gateway einen gleichen Wert nicht weiter; steht es zu viel, geht
- * jeder Wert erneut an den Miniserver.
- */
+/** Soll gegen Ist (gesund.php): array(1|0, fehlt, noncached_fehlt, noncached_zu_viel, angehakt, soll). */
 function wp_v2_haken_abgleich(array $soll, array $abo)
 {
-    $fehlt = array();
-    $nc_fehlt = array();
-    $nc_zuviel = array();
-    $da = 0;
-    foreach ($soll as $e) {
-        if (!array_key_exists($e['thema'], $abo)) {
-            $fehlt[] = $e['name'];
-            continue;
-        }
-        $da++;
-        if ($e['noncached'] && !$abo[$e['thema']]) {
-            $nc_fehlt[] = $e['name'];
-        } elseif (!$e['noncached'] && $abo[$e['thema']]) {
-            $nc_zuviel[] = $e['name'];
-        }
-    }
-    return array(($fehlt || $nc_fehlt || $nc_zuviel) ? 0 : 1, $fehlt, $nc_fehlt, $nc_zuviel, $da, count($soll));
+    return gesund_haken_abgleich($soll, $abo);
 }
 
 /**
@@ -7288,6 +7264,82 @@ function wp_v2_haken_lage($cfg = null)
         $txt .= ' ' . sprintf(wp_t('TEST.V2_NC_ZUVIEL'), implode(', ', $nc_zuviel));
     }
     return array($ok, $txt);
+}
+
+/** Pflichtangaben, die dem gewaehlten Hersteller fehlen (Beschriftungen aus dem Reiter Einstellungen). */
+function wp_gesund_fehlt(array $cfg, array $g)
+{
+    $h = $cfg['hersteller'];
+    $soll = array();
+    if ($h === 'emsesp') {
+        $soll['EINST.L_EMS_URL'] = $cfg['ems_url'];
+        if (!empty($cfg['sg_ein']) && !empty($cfg['sg_angefordert'])) { $soll['EINST.L_EMS_TOKEN'] = $g['ems_token']; }
+    } elseif ($h === 'melcloud' || $h === 'vaillant') {
+        if ($h === 'melcloud' || $g['va_refresh'] === '') {
+            $z = $h === 'vaillant' ? '_VA' : '';
+            $soll['EINST.L_BENUTZER' . $z] = $g['benutzer'];
+            $soll['EINST.L_PASSWORT' . $z] = $g['passwort'];
+        }
+        if ($h === 'melcloud') { $soll['EINST.L_GEBAEUDE'] = $cfg['gebaeude']; }
+    } else {
+        $soll['EINST.L_CLIENTID'] = $g['client_id'];
+        $soll['EINST.L_SECRET'] = $g['client_secret'];
+    }
+    if ($h === 'vaillant') {
+        $soll['EINST.L_SYSTEM'] = $cfg['system'];
+    } elseif ($h !== 'emsesp') {
+        $soll['EINST.L_GERAET'] = $cfg['geraet'];
+    }
+    $aus = array();
+    foreach ($soll as $k => $w) {
+        if (trim((string) $w) === '') { $aus[] = wp_t($k); }
+    }
+    return $aus;
+}
+
+/** Die Fakten fuer den Healthcheck (gesund.php); schreibt nichts. */
+function wp_gesund_lage()
+{
+    $cfg = wp_config(false);
+    $g = wp_geheim();
+    $stand = wp_stand();
+    $h = $cfg['hersteller'];
+    $bereit = $h !== '';
+    $alter = (int) $stand['zeit'] > 0 ? max(0, time() - (int) $stand['zeit']) : -1;
+    $b = array();
+    if (!$bereit) {
+        $b[] = gesund_b_einrichten(wp_t('EINST.L_HERSTELLER'));
+    } else {
+        $fehlt = wp_gesund_fehlt($cfg, $g);
+        $ve = $h === 'vaillant' ? wp_va_erneuerung_lage() : null;
+        $frist = wp_ansage_grenze($cfg);
+        if ($fehlt) {
+            $b[] = gesund_b_fehlt($fehlt);
+        } elseif ($h === 'onecta' && $g['refresh_token'] === '') {
+            $b[] = array(4, wp_t('GESUND.ANMELDEN'));
+        } else {
+            if (($h === 'onecta' && wp_oc_abgelaufen()) || ($ve && !empty($ve['bis']) && (int) $ve['bis'] <= time()
+                    && ($g['benutzer'] === '' || $g['passwort'] === ''))) {
+                $b[] = array(3, wp_t('GESUND.ABGELAUFEN'));
+            }
+            $versucht = $alter < 0 && (int) $stand['fehler_seit'] > 0 ? max(0, time() - (int) $stand['fehler_seit']) : -1;
+            $b[] = gesund_b_alter('ABRUF', $alter, $frist, null, $versucht);
+        }
+        if (!empty($cfg['sg_ein']) && !empty($cfg['sg_angefordert'])) {
+            $s = (int) $stand['stufe_gesetzt'];
+            $seit = (int) $stand['stufe_zeit'] > 0 ? time() - (int) $stand['stufe_zeit'] : 0;
+            $max = 60 * (int) ($s === 1 ? $cfg['sperre_max'] : $cfg['anhebung_max']);
+            $lauf = gesund_laufzeit();
+            if (in_array($s, array(1, 3, 4), true) && $seit > $max + $frist && ($lauf < 0 || $lauf > $frist)) {
+                $b[] = array(4, sprintf(wp_t('GESUND.STUFE_HAENGT'), $s, gesund_dauer($seit)));
+            } elseif (isset($stand['sg_fehl_stufe']) && (int) $stand['sg_fehl_stufe'] === (int) $cfg['sg_stufe']) {
+                $b[] = array(6, sprintf(wp_t('GESUND.STUFE_OFFEN'), (int) $cfg['sg_stufe']));
+            }
+        }
+    }
+    $mqtt = !empty($cfg['mqtt_ein']);
+    return array('bereit' => $bereit, 'befunde' => $b, 'gut' => gesund_gut('ABRUF', $alter),
+        'mqtt' => $mqtt ? 'udp' : '', 'haken' => $mqtt ? wp_v2_haken_soll() : null);
 }
 
 /**

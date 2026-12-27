@@ -9,6 +9,11 @@
 #
 # Zum Sicherungsort und zu den Argumenten siehe preupgrade.sh.
 
+# [upgrade_daten] Argumente des Installers festhalten und den Baustein laden; am Ende raeumt er den Stand
+# [upgrade_daten] fuer den Abbruchfall ab.
+UPGD_ORDNER="$3"; UPGD_WURZEL="$5"
+[ -f "$(dirname "$0")/upgrade_daten.sh" ] && . "$(dirname "$0")/upgrade_daten.sh"
+
 ARGV1=$1
 ARGV3=$3
 ARGV5=$5
@@ -170,7 +175,7 @@ chmod 0600 "$CFGDIR/geheim.json" 2>/dev/null
 wp_zweitschrift_neu() {   # $1 Datei, $2 Zweitschrift, $3 config|geheim -> 0 neu, 1 nichts zu tun, 2 Fehler
     [ -f "$1" ] && [ -s "$1" ] || return 1
     php -r '$d = json_decode((string) @file_get_contents($argv[1]), true);
-        if (!is_array($d)) { exit(1); }
+        if (!is_array($d) || !$d) { exit(1); }
         if ($argv[2] === "config") {
             exit(isset($d["aktionstoken"]) && is_string($d["aktionstoken"])
                  && preg_match("/^[A-Za-z0-9]{24,}$/", $d["aktionstoken"]) ? 0 : 1);
@@ -277,4 +282,6 @@ else
     echo "<INFO> Aktualisierung abgeschlossen. Es ist noch kein Hersteller eingetragen -"
     echo "<INFO> weiter in der Oberflaeche: Reiter Einstellungen, Hersteller waehlen."
 fi
+# [upgrade_daten] Alles ist zurueckgespielt: den Stand fuer den Abbruchfall abraeumen.
+if command -v upgrade_daten_fertig >/dev/null 2>&1; then upgrade_daten_fertig "$UPGD_ORDNER" "$UPGD_WURZEL"; fi
 exit 0

@@ -113,6 +113,7 @@ if (!$wp_post) {
  * wird geleert, nur der aktive Reiter bleibt stehen, damit der Bediener
  * nach der Abweisung dort steht, wo er war.
  * ---------------------------------------------------------------- */
+wp_geheim_heilen();
 $wp_wache = wp_wachposten();
 if ($wp_wache !== '') {
     $wp_reiter_merk = isset($_POST['activetab']) && is_string($_POST['activetab'])
@@ -368,6 +369,8 @@ if ($wp_post && isset($_POST['speichern_zugang'])) {
     } else {
         $wp_alt_geh = wp_geheim();
         $okA = wp_geheim_write($neu);
+        if ($okA && (!empty($_POST['ems_token_loeschen']) || !empty($_POST['passwort_loeschen']) || !empty($_POST['secret_loeschen']))
+            && is_file($wp_p['geheim'] . '.kaputt')) { @unlink($wp_p['geheim'] . '.kaputt'); }
         $okB = wp_config_write($wp_cfg);
         foreach (array('client_id', 'client_secret', 'benutzer', 'passwort') as $wp_k) {
             if ((string) $wp_alt_geh[$wp_k] !== (string) $neu[$wp_k]) { wp_anmeldungen_verwerfen(); break; }

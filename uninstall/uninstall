@@ -23,7 +23,8 @@ case "$3" in
     ''|.|..|*/*) ;;
     *)  if [ -n "$5" ] && [ -d "$5/data/plugins" ] && [ -f "$5/config/system/general.json" ]; then
             for UPGD_R in "$5/data/plugins/$3.upgrade_daten" "$5/data/plugins/$3.upgrade_daten.neu" \
-                          "$5/data/plugins/$3.upgrade_daten.alt"; do
+                          "$5/data/plugins/$3.upgrade_daten.alt" "$5/data/plugins/$3.upgrade_anfang" \
+                          "$5/data/plugins/$3.upgrade_anfang.neu"; do
                 [ -e "$UPGD_R" ] || [ -L "$UPGD_R" ] || continue
                 rm -rf "$UPGD_R"
                 if [ -e "$UPGD_R" ] || [ -L "$UPGD_R" ]; then
@@ -231,7 +232,7 @@ fi
 # ---------------------------------------------------------------
 # Nur unlink liesse den Inhalt auf der Karte stehen, bis der Platz neu
 # vergeben wird.
-for f in "$CFGDIR/geheim.json" "$CFGDIR/geheim.json.vorher"; do
+for f in "$CFGDIR/geheim.json" "$CFGDIR/geheim.json.vorher" "$CFGDIR/geheim.json.kaputt"; do
     if [ -f "$f" ]; then
         LAENGE=$(stat -c %s "$f" 2>/dev/null || echo 0)
         [ "$LAENGE" -gt 0 ] && dd if=/dev/zero of="$f" bs=1 count="$LAENGE" \
@@ -347,7 +348,7 @@ rm -rf "/run/shm/$PFOLDER" "${TMPDIR:-/tmp}/$PFOLDER" "/tmp/$PFOLDER" 2>/dev/nul
 # nach einem fehlgeschlagenen rm ist die schlechteste Zeile einer solchen
 # Datei - der Betreiber hat danach keinen Anlass mehr nachzusehen.
 UEBRIG=""
-for f in "$CFGDIR/geheim.json" "$CFGDIR/geheim.json.vorher" "$ZWEITSCHRIFT" \
+for f in "$CFGDIR/geheim.json" "$CFGDIR/geheim.json.vorher" "$CFGDIR/geheim.json.kaputt" "$ZWEITSCHRIFT" \
          "$ZWEITSCHRIFT_G" "$CFGDIR/.upgrade_pfad" "$ZWEITSCHRIFT.alt" "$ZWEITSCHRIFT_G.alt" \
          "$DATADIR.upgrade_laeuft"; do
     [ -e "$f" ] && UEBRIG="$UEBRIG $f"

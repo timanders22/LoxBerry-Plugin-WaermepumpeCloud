@@ -62,6 +62,15 @@ Adresse und Vorlage müssen im Heimnetz liegen; die Sprechtoken stehen in keiner
 Prüfzeile im Reiter Test; dort zeigt die Prüfadresse das Aktionstoken nur noch maskiert (Knopf „Adresse
 kopieren“).
 
+## Neu in 0.9.57
+
+- **Neu – Zustand im Healthcheck des LoxBerry:** Das Plugin meldet dem LoxBerry selbst, ob es arbeitet. Geprüft wird: ob alle Angaben für den gewählten Hersteller eingetragen sind, ob die Anmeldung noch gilt, wie alt der letzte gelungene Abruf ist und ob eine SG-Ready-Stufe länger steht als erlaubt. Zu sehen ist das in LoxBerry unter *Healthcheck*.
+- Fehlt in der `general.json` die Angabe, ob das MQTT-Gateway von selbst startet (LoxBerry 3.0), gilt es jetzt wie bei LoxBerry selbst als eingeschaltet. Bisher meldete das Plugin dort zu Unrecht, das Gateway sei aus.
+- Fehlen die Zugangsdaten oder sind sie beschädigt, kommen sie jetzt unverändert aus der Zweitschrift zurück – beim Öffnen der Seite oder spätestens nach einer Minute, nicht erst beim nächsten Abruf –, und der Healthcheck meldet, solange sie fehlen.
+- Ist die Datei mit den Zugangsdaten beim Update leer oder beschädigt, bleibt die Zweitschrift erhalten und die Zugangsdaten kommen aus ihr zurück. Bisher überschrieb das Update die Zweitschrift mit der leeren oder beschädigten Datei.
+- Wird eine abgebrochene Aktualisierung wiederholt, etwa nach einem Stromausfall, kommen Einstellungen und Daten auf den Stand davor zurück.
+- Springt die Uhr des LoxBerry während einer Aktualisierung zurück, ruht der Hintergrundlauf trotzdem bis zu ihrem Ende. Bisher konnte er mitten in der Aktualisierung anlaufen.
+
 ## Neu in 0.9.56
 
 - Zufallswerte für die Anmeldung kommen ausschließlich aus `random_bytes()`.
