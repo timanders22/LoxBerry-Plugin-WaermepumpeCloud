@@ -2051,10 +2051,16 @@ function wp_umrechnen($roh, $cfg)
  * Zwischenstand
  * ================================================================== */
 
+function wp_stand_datei() { return wp_datadir() . '/stand.json'; }
+
+/** Gelesen wird ohne meld_merker_lesen(): das schreibt zurueck, und der Endpunkt darf nichts schreiben. */
 function wp_stand()
 {
-    $f = wp_datadir() . '/stand.json';
-    $d = is_file($f) ? json_decode((string) @file_get_contents($f), true) : array();
+    clearstatcache();
+    $d = null;
+    foreach (array(meld_merker_ersatz(wp_stand_datei()), wp_stand_datei()) as $f) {
+        if (!is_array($d) && is_file($f)) { $d = json_decode((string) @file_get_contents($f), true); }
+    }
     if (!is_array($d)) { $d = array(); }
     return array_merge(array(
         'zeit' => 0, 'ok' => 0, 'werte' => array(), 'wege' => array(),
@@ -2067,15 +2073,24 @@ function wp_stand()
         // Seit wann die Folge laeuft (NEU 0.9.20) - die Pruefzeile rechnete
         // die Dauer bis 0.9.19 als Folge mal Takt, und das ist keine Messung.
         'fehler_seit' => 0,
+        // Hersteller des letzten Versuchs; letzter Versuch mit unvollstaendiger Einrichtung
+        'hersteller' => '', 'offen_zeit' => 0,
         // Wirksamkeitsnachweis: Ringspeicher der SG-Ready-Wechsel
         'sg_verlauf' => array(),
     ), $d);
 }
 
+/** Laesst sich der Datenordner nicht beschreiben, fuehrt der Ersatz von meld_merker_schreiben(), ohne die Rohantwort des Herstellers. */
 function wp_stand_write($s)
 {
-    $f = wp_datadir() . '/stand.json';
-    return wp_json_schreiben($f, $s);
+    $f = wp_stand_datei();
+    if (wp_json_schreiben($f, $s)) {
+        if (is_file(meld_merker_ersatz($f))) { @unlink(meld_merker_ersatz($f)); }
+        return true;
+    }
+    $s['roh'] = null;
+    $js = json_encode($s, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    return $js !== false && meld_merker_schreiben($f, $js, 0600) !== '';
 }
 
 /* ==================================================================
@@ -5436,6 +5451,10 @@ function wp_abrufen($erzwingen = false)
      * von 0.9.16 kommt, gibt es 'versuch' noch nicht. */
     $letzter = max((int) (isset($stand['versuch']) ? $stand['versuch'] : 0),
                    (int) $stand['zeit']);
+    if ($letzter > time()) {     // Uhr zurueckgestellt: gleich wieder abrufen
+        $stand['zeit'] = min((int) $stand['zeit'], time());
+        $letzter = 0;
+    }
     if (!$erzwingen && $letzter > 0 && (time() - $letzter) < (int) $cfg['takt']) {
         return array(1, 'NOCH_FRISCH');
     }
@@ -5453,6 +5472,12 @@ function wp_abrufen($erzwingen = false)
      * gegen eine Gegenstelle, die gerade nicht mag. Das ist ein Schreibvorgang
      * je tatsaechlichem Abruf, nicht je Minute. */
     $stand['versuch'] = time();
+    if ($stand['hersteller'] !== '' && $stand['hersteller'] !== $cfg['hersteller']) {
+        // Zeitmarke, Fehlerfolge und offene Einrichtung gehoeren zu einer anderen Anlage.
+        $stand = array_merge($stand, array('zeit' => 0, 'fehler_folge' => 0, 'fehler_letzt' => '', 'fehler_seit' => 0, 'offen_zeit' => 0));
+    }
+    $stand['hersteller'] = $cfg['hersteller'];
+    if (wp_einrichtung_offen($cfg, $stand)) { $stand['offen_zeit'] = time(); }
     wp_stand_write($stand);
 
     /* Zufaellige Verzoegerung vor dem tatsaechlichen Abruf.
@@ -6119,6 +6144,12 @@ function wp_va_grund_abgewiesen($g)
     return in_array($rest, array('HTTP_400', 'HTTP_401', 'HTTP_403'), true);
 }
 
+/** Seit wann fehlen Werte? Seit dem letzten gelungenen Abruf; gelang nie einer, seit dem ersten Fehlversuch. 0 = kein Fehlversuch. */
+function wp_ausfall_seit(array $stand)
+{
+    return (int) $stand['zeit'] > 0 ? (int) $stand['zeit'] : (int) $stand['fehler_seit'];
+}
+
 /**
  * Die Lage der Anlaesse nach diesem Lauf. true = steht an, false = steht nicht an,
  * null = in diesem Lauf nicht feststellbar (dann bleibt der gemerkte Zustand).
@@ -6141,9 +6172,15 @@ function wp_ansage_lage($cfg, $stand, $grund, $jetzt, $diagnose = null)
     } elseif ($grund === '' || $grund === 'LEERE_ANTWORT' || strpos($grund, 'HTTP_') === 0) {
         $l['anmeldung'] = false;        // ein Zugriffsmerkmal lag vor
     }
-    $zeit = (int) $stand['zeit'];
-    $l['ausfall'] = $zeit > 0 && (int) $stand['fehler_folge'] >= 2
-                    && ($jetzt - $zeit) >= wp_ansage_grenze($cfg);
+    $grenze = wp_ansage_grenze($cfg);
+    $seit = wp_ausfall_seit($stand);
+    if ($seit > 0 && (int) $stand['fehler_folge'] >= 2 && $jetzt - $seit < $grenze) { $l['ausfall'] = null; }     // Uhr zurueckgestellt: ein gemeldeter Ausfall gilt weiter
+    if ($seit > 0 && (int) $stand['fehler_folge'] >= 2
+            && $jetzt - max($seit, (int) $stand['offen_zeit']) >= $grenze) {
+        // Wie im Healthcheck: kein Ausfall vor einer vollen Grenze nach dem Hochfahren oder bei offener Einrichtung.
+        $lauf = gesund_laufzeit();
+        $l['ausfall'] = ($lauf >= 0 && $lauf < $grenze) || wp_einrichtung_offen($cfg, $stand) ? null : true;
+    }
     return $l;
 }
 
@@ -6154,7 +6191,7 @@ function wp_ansage_text($anlass, $stand, $jetzt, $anzahl = 0)
         $t = (int) $anzahl === 1 ? wp_t('DURCHSAGE.TEXT_STOERUNG_EINS')
                                  : sprintf(wp_t('DURCHSAGE.TEXT_STOERUNG_MEHR'), (int) $anzahl);
     } elseif ($anlass === 'ausfall') {
-        $t = sprintf(wp_t('DURCHSAGE.TEXT_AUSFALL'), (int) floor(max(0, $jetzt - (int) $stand['zeit']) / 60));
+        $t = sprintf(wp_t('DURCHSAGE.TEXT_AUSFALL'), (int) floor(max(0, $jetzt - wp_ausfall_seit($stand)) / 60));
     } else {
         $t = wp_t('DURCHSAGE.TEXT_ANMELDUNG');
     }
@@ -6190,19 +6227,12 @@ function wp_ansage_warte($fn)
 {
     $d = wp_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $f = $d . '/ansage_warte.json';
-    $h = @fopen($f, 'c+');
-    if ($h === false) { return null; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return null; }
+    $h = meld_auf($d . '/ansage_warte.json');
+    if ($h === null) { return null; }
     $alt = json_decode((string) stream_get_contents($h), true);
     list($neu, $erg) = call_user_func($fn, is_array($alt) ? $alt : array());
-    rewind($h);
-    ftruncate($h, 0);
-    fwrite($h, (string) json_encode($neu));
-    fflush($h);
-    flock($h, LOCK_UN);
+    meld_fuellen($h, $neu);
     fclose($h);
-    @chmod($f, 0600);
     return $erg;
 }
 
@@ -6298,11 +6328,11 @@ function wp_ansage_direkt($text, array $e = array(), $tts = null)
  * Der Sender: eigene Sperre, nimmt die Warteliste und spricht nach den Regeln. "aus" und "kein Ziel eingerichtet" hinterlassen keine Zeile;
  * ein gescheitertes Ziel genau eine je Aenderung (ab Werk EIN darf kein Protokoll vollaufen). Text und Token stehen nie im Protokoll.
  */
-function wp_ansage_senden($jetzt = null)
+function wp_ansage_senden($jetzt = null, $noch = 20)
 {
     $d = wp_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $fh = @fopen($d . '/ansage_senden.lock', 'c');
+    $fh = @fopen(meld_ort($d . '/ansage_senden.lock'), 'c');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) { return 'laeuft'; }
     $erg = 'nichts';
     $l = wp_ansage_warte(function ($alt) { return array(array(), $alt); });
@@ -6311,6 +6341,7 @@ function wp_ansage_senden($jetzt = null)
     foreach (is_array($l) ? $l : array() as $e) {
         if (is_array($e) && isset($e['zeit']) && $jetzt - (int) $e['zeit'] <= WP_ANSAGE_HOECHSTALTER) { $frisch[] = $e; }
     }
+    $frisch = meld_ueberholt($frisch);
     if ($frisch) {
         $conf = wp_config();
         wp_ansage_token_pflegen($conf);
@@ -6324,12 +6355,14 @@ function wp_ansage_senden($jetzt = null)
             $lage = $a['r']['stand'] === 1 ? 'gesprochen' : ansage_kurz($a['r']);
             if ($a['r']['stand'] === 1 || (string) @file_get_contents($merk) !== $lage) { wp_log('Ansage: ' . ansage_regel_kurz($a)); }
             @file_put_contents($merk, $lage);
-        } elseif ($a['regel'] !== 'AUS' && $a['regel'] !== 'KEIN_ZIEL') {
+        } elseif (!in_array($a['regel'], array('AUS', 'KEIN_ZIEL', 'KEIN_TEXT'), true)) {     // KEIN_TEXT: alles war nur fuer SignalBot
             wp_log('Ansage entfaellt: ' . ansage_regel_kurz($a));
         }
     }
     flock($fh, LOCK_UN);
     fclose($fh);
+    // was waehrend des Sendens dazukam, traf auf die Sperre
+    if ($noch > 0 && wp_ansage_warte(function ($alt) { return array($alt, count($alt)); })) { wp_ansage_senden($jetzt, $noch - 1); }
     return $erg;
 }
 
@@ -6341,7 +6374,7 @@ function wp_ansage_senden($jetzt = null)
  *  SignalBot gemeldet werden soll - ab Werk und bei abgewaehltem Anlass geht weiter keine Anfrage hinaus. */
 function wp_meld_diagnose_noetig($cfg)
 {
-    return (wp_ansage_an($cfg) && !empty($cfg['ansage_stoerung'])) || meld_anlass_an(wp_meld_block($cfg), 'stoerung');
+    return wp_meld_will('stoerung', $cfg);
 }
 
 function wp_ansage_takt($grund, $jetzt = null)
@@ -6351,11 +6384,11 @@ function wp_ansage_takt($grund, $jetzt = null)
     $datei = wp_ansage_datei();
     if (!wp_ansage_an($cfg) && !wp_meld_aktiv($cfg)) {     // 0.9.53: auch fuer die Meldung an SignalBot
         /* Aus: nichts sagen, nichts merken - ab Werk entsteht keine Datei. */
-        if (is_file($datei)) { @unlink($datei); }
+        meld_merker_schreiben($datei, '');
         return array(0, 0);
     }
     $stand = wp_stand();
-    $m = is_file($datei) ? json_decode((string) @file_get_contents($datei), true) : null;
+    $m = json_decode(meld_merker_lesen($datei), true);
     $aktiv = (is_array($m) && isset($m['aktiv']) && is_array($m['aktiv'])) ? $m['aktiv'] : array();
     $zuletzt = (is_array($m) && isset($m['gesprochen']) && is_array($m['gesprochen'])) ? $m['gesprochen'] : array();
     $diag_alt = (is_array($m) && isset($m['diagnose']) && is_array($m['diagnose'])) ? $m['diagnose'] : null;
@@ -6368,18 +6401,20 @@ function wp_ansage_takt($grund, $jetzt = null)
     $lage = wp_ansage_lage($cfg, $stand, (string) $grund, $jetzt, $diag);
     $neu = array();
     $faellig = array();
+    $wege = array();
     foreach (wp_ansage_anlaesse() as $an => $schl) {
         $war = !empty($aktiv[$an]);
         $ist = $lage[$an] === null ? $war : (bool) $lage[$an];
-        $neu[$an] = $ist ? 1 : 0;
-        if (!$ist || $war) { continue; }            // nur der Beginn
-        if (!wp_meld_will($an, $cfg)) { continue; }       // abgewaehlt, Ansage und Meldung (der Zustand wird trotzdem gemerkt; 0.9.53)
-        $faellig[] = $an;
-        $zuletzt[$an] = $jetzt;
+        $will = $ist && (wp_meld_will($an, $cfg) || ($war && wp_ansage_anlass_sprache($an, $cfg)     // schon angesagt, gerade hoert niemand
+                && ansage_gesprochen($an, isset($zuletzt[$an]) ? $zuletzt[$an] : 0, wp_tts($cfg), wp_ansage_k())));
+        $neu[$an] = $will ? 1 : 0;       // ohne eingeschalteten Weg ungemerkt: Nach dem Einschalten gilt der Zustand als neu
+        $wege[$an] = wp_meld_nachholen($an, $will ? ($war ? 1 : 2) : 0, $jetzt);
+        if ($will && !$war) { $faellig[] = $an; $zuletzt[$an] = $jetzt; }
     }
+    $wege = array_filter($wege);
     $alt = array();
     foreach (wp_ansage_anlaesse() as $an => $schl) { $alt[$an] = !empty($aktiv[$an]) ? 1 : 0; }
-    if ($neu === $alt && !$faellig && is_file($datei) && $diag === null) { return array(0, 0); }
+    if ($neu === $alt && !$faellig && !$wege && is_array($m) && $diag === null) { return array(0, 0); }
     foreach ($zuletzt as $kk => $tt) {
         if (!is_string($kk) || !isset($neu[$kk]) || !is_numeric($tt)) { unset($zuletzt[$kk]); }
     }
@@ -6389,21 +6424,21 @@ function wp_ansage_takt($grund, $jetzt = null)
     } elseif ($diag_alt !== null) {
         $merk['diagnose'] = $diag_alt;
     }
-    if (!wp_json_schreiben($datei, $merk)) {
+    if (meld_merker_schreiben($datei, json_encode($merk), 0600) === '') {
         wp_log('Ansage: der Merker ' . $datei . ' liess sich nicht schreiben - es wird nichts angesagt.',
                'ansage_merker');
         return array(0, 0);
     }
     /* 0.9.40: Sperre und Nachtruhe stehen im Stamm, gesprochen wird in einem eigenen Vorgang. Die Stoerung spricht auch nachts. */
-    $n = 0;
     wp_ansage_token_pflegen($cfg);
     $legen = array();
-    foreach ($faellig as $an) {
-        $legen[] = array('schluessel' => (string) $an, 'text' => wp_ansage_text($an, $stand, $jetzt, (int) $diag), 'dringend' => $an === 'stoerung');
-        $n++;
+    $anzahl = isset($merk['diagnose']['anzahl']) ? (int) $merk['diagnose']['anzahl'] : 0;
+    foreach (array_merge($faellig, array_keys($wege)) as $an) {
+        $legen[] = array('schluessel' => (string) $an, 'text' => wp_ansage_text($an, $stand, $jetzt, $anzahl), 'dringend' => $an === 'stoerung')
+                 + (isset($wege[$an]) ? array('weg' => $wege[$an]) : array());
     }
     wp_ansage_legen($legen, $jetzt);
-    return array($n, 0);
+    return array(count($legen), 0);
 }
 
 /** Die Zeile im Reiter Test: Ausgabeart (Modul), dazu die Anlaesse und die letzte Ansage eines Anlasses. */
@@ -6421,7 +6456,7 @@ function wp_pruefe_ansage($offen)
             $teile[] = $namen[$an] . ' ' . wp_t(empty($cfg[$schl]) ? 'DURCHSAGE.ANLASS_AUS' : 'DURCHSAGE.ANLASS_AN');
         }
         $text .= ' ' . wp_e(sprintf(wp_t('DURCHSAGE.T_ANLAESSE'), implode(', ', $teile)));
-        $m = is_file(wp_ansage_datei()) ? json_decode((string) @file_get_contents(wp_ansage_datei()), true) : null;
+        $m = json_decode(meld_merker_lesen(wp_ansage_datei()), true);
         if ($cfg['hersteller'] === 'vaillant' && is_array($m) && isset($m['diagnose']['zeit'], $m['diagnose']['anzahl'])) {
             $text .= ' ' . wp_e(sprintf(wp_t('DURCHSAGE.T_DIAGNOSE'), (int) $m['diagnose']['anzahl'],
                                         date('d.m.Y H:i', (int) $m['diagnose']['zeit'])));
@@ -7297,6 +7332,17 @@ function wp_gesund_fehlt(array $cfg, array $g)
     return $aus;
 }
 
+/** Fehlt noch etwas, ohne das kein Abruf gelingen kann? Das EMS-Token braucht nur das Schalten; die Gebaeude-ID fehlt nicht,
+ *  wenn der Abruf ohne sie schon Werte brachte. */
+function wp_einrichtung_offen(array $cfg, $stand = null)
+{
+    $g = wp_geheim();
+    $stand = $stand === null ? wp_stand() : $stand;
+    $egal = array('sg_ein' => 0) + ((int) $stand['zeit'] > 0 ? array('gebaeude' => '-') : array());
+    return (bool) wp_gesund_fehlt($egal + $cfg, $g)
+        || ($cfg['hersteller'] === 'onecta' && $g['refresh_token'] === '');
+}
+
 /** Die Fakten fuer den Healthcheck (gesund.php); schreibt nichts. */
 function wp_gesund_lage()
 {
@@ -7313,19 +7359,20 @@ function wp_gesund_lage()
         $fehlt = wp_gesund_fehlt($cfg, $g);
         $ve = $h === 'vaillant' ? wp_va_erneuerung_lage() : null;
         $frist = wp_ansage_grenze($cfg);
-        if ($fehlt) {
-            $b[] = gesund_b_fehlt($fehlt);
-        } elseif ($h === 'onecta' && $g['refresh_token'] === '') {
-            $b[] = array(4, wp_t('GESUND.ANMELDEN'));
+        $b[] = gesund_b_fehlt($fehlt);
+        if (wp_einrichtung_offen($cfg, $stand)) {
+            if (!$fehlt) { $b[] = array(4, wp_t('GESUND.ANMELDEN')); }
         } else {
             if (($h === 'onecta' && wp_oc_abgelaufen()) || ($ve && !empty($ve['bis']) && (int) $ve['bis'] <= time()
                     && ($g['benutzer'] === '' || $g['passwort'] === ''))) {
                 $b[] = array(3, wp_t('GESUND.ABGELAUFEN'));
             }
-            $versucht = $alter < 0 && (int) $stand['fehler_seit'] > 0 ? max(0, time() - (int) $stand['fehler_seit']) : -1;
+            $ab = $alter < 0 ? (int) $stand['fehler_seit'] : 0;
+            if ((int) $stand['offen_zeit'] > (int) $stand['zeit']) { $ab = (int) $stand['offen_zeit']; }
+            $versucht = $ab > 0 ? max(0, time() - $ab) : -1;
             $b[] = gesund_b_alter('ABRUF', $alter, $frist, null, $versucht);
         }
-        if (!empty($cfg['sg_ein']) && !empty($cfg['sg_angefordert'])) {
+            if (!empty($cfg['sg_ein']) && !empty($cfg['sg_angefordert'])) {
             $s = (int) $stand['stufe_gesetzt'];
             $seit = (int) $stand['stufe_zeit'] > 0 ? time() - (int) $stand['stufe_zeit'] : 0;
             $max = 60 * (int) ($s === 1 ? $cfg['sperre_max'] : $cfg['anhebung_max']);
@@ -7711,13 +7758,26 @@ function wp_meld_aktiv($cfg = null)
 function wp_meld_will($a, $cfg = null)
 {
     if ($cfg === null) { $cfg = wp_config(false); }
-    return wp_ansage_anlass_sprache($a, $cfg) || meld_anlass_an(wp_meld_block($cfg), (string) $a);
+    return (wp_ansage_anlass_sprache($a, $cfg) && ansage_hoerbar(wp_tts($cfg), wp_ansage_regeln($cfg), wp_ansage_k())) || meld_anlass_an(wp_meld_block($cfg), (string) $a);
 }
 
 /** Der Kontext des Moduls: Datenordner (data/plugins/<ordner>, daraus der Absender) und Texte - wie bei der Ansage. */
 function wp_meld_k()
 {
     return wp_ansage_k();
+}
+
+/** Fiel eine Stoerung in die Sperre und haelt sie an: die Wege, auf denen sie jetzt noch einmal zu legen ist (meld_nachholen()). */
+function wp_meld_nachholen($s, $stand, $jetzt)
+{
+    if (!function_exists('meld_nachholen')) { return ''; }
+    $d = wp_paths()['datadir'];
+    return meld_nachholen($s, $stand, $jetzt, $d, function () use ($d, $s) {
+        $c = wp_config(false);
+        $a = strtok($s, '|');
+        return array('block' => wp_meld_block($c), 'm' => wp_meld_block($c)['sperre_min'], 'a' => wp_ansage_regeln($c)['sperre_min'], 'ordner' => $d,
+            'ansage' => wp_ansage_anlass_sprache($a, $c) && ansage_hoerbar(wp_tts($c), wp_ansage_regeln($c), wp_ansage_k()));
+    });
 }
 
 /** Fuer die Ansage nur Eintraege, deren Ansage-Haken gesetzt ist; ein Eintrag ohne bekannten Anlass bleibt wie bisher. */
